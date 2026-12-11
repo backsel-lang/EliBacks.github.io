@@ -35,14 +35,13 @@ button{font:inherit;cursor:pointer}
 .join{display:flex;gap:8px}
 .join input{flex:1;min-width:0;padding:11px 12px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:inherit;text-transform:uppercase;letter-spacing:.1em}
 .err{color:#c0392b;font-size:.9rem;min-height:1.3em;margin:10px 0 0}
-#game{--sz:min(92vw,560px,max(280px,calc(100vh - 300px)))}
 #status{font-weight:500;margin:20px 0 4px;min-height:1.5em}
 #note{color:var(--muted);font-size:.92rem;min-height:1.4em;margin-bottom:10px}
 #share{border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-bottom:16px;font-size:.92rem;color:var(--muted)}
 #share b{color:var(--ink);font-size:1.3rem;letter-spacing:.15em;margin:0 6px}
 #share button{margin-top:10px}
-#board{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));grid-template-rows:repeat(8,minmax(0,1fr));width:var(--sz);height:var(--sz);flex:none;border:1px solid var(--line);border-radius:4px;overflow:hidden;position:relative}
-.sq{border:0;padding:0;margin:0;min-width:0;min-height:0;overflow:hidden;position:relative;display:flex;align-items:center;justify-content:center;font-size:calc(var(--sz)/8*.78);line-height:1;color:var(--ink)}
+#board{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));grid-template-rows:repeat(8,minmax(0,1fr));width:100%;max-width:560px;max-width:min(100%,560px,max(280px,calc(100vh - 260px)));aspect-ratio:1/1;font-size:clamp(20px,8vw,54px);border:1px solid var(--line);border-radius:4px;overflow:hidden;position:relative}
+.sq{border:0;padding:0;margin:0;min-width:0;min-height:0;overflow:hidden;position:relative;display:flex;align-items:center;justify-content:center;font-size:inherit;line-height:1;color:var(--ink)}
 .sq.l{background:var(--l)} .sq.d{background:var(--d)}
 .sq.last{background:var(--last)} .sq.sel{background:var(--sel)} .sq.chk{background:var(--chk)}
 .pc{font-family:"Segoe UI Symbol","Noto Sans Symbols 2","Apple Symbols",sans-serif;user-select:none}
@@ -109,7 +108,6 @@ button{font:inherit;cursor:pointer}
   </section>
 </main>
 
-<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script>
 /* ================= Chess rules ================= */
 const GLY={K:"\u265A\uFE0E",Q:"\u265B\uFE0E",R:"\u265C\uFE0E",B:"\u265D\uFE0E",N:"\u265E\uFE0E",P:"\u265F\uFE0E"};
@@ -337,6 +335,7 @@ function render(){
     b.onclick=()=>click(i);
     el.append(b);
   }
+  el.style.fontSize=Math.max(16,(el.clientWidth||320)/8*.78)+"px";
   if(ov&&!over) el.append(overlay());
   $("status").textContent=statusText();
   $("note").textContent=over?"":note;
@@ -388,27 +387,43 @@ function wire(c,onopen){
   c.on("close",()=>{ ready=false; if(S&&!over){ end("Your opponent disconnected."); } });
 }
 const BLOCKED="Can't reach the connection server. Your network may be blocking it. Try another network, or use Play on this device.";
+const NOLIB="The online connection library couldn't load. Your network may be blocking it. Try another network, or use Play on this device.";
 function fail(t){ err(t); note=t; if(S&&!$("game").hidden) render(); }
+function loadPeer(){
+  if(window.Peer) return Promise.resolve();
+  const urls=["https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js",
+              "https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js",
+              "https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"];
+  const tryUrl=u=>new Promise((res,rej)=>{
+    const sc=document.createElement("script"); sc.src=u;
+    const t=setTimeout(()=>{ sc.remove(); rej(); },6000);
+    sc.onload=()=>{ clearTimeout(t); window.Peer?res():rej(); };
+    sc.onerror=()=>{ clearTimeout(t); rej(); };
+    document.head.append(sc);
+  });
+  return urls.reduce((p,u)=>p.catch(()=>tryUrl(u)),Promise.reject());
+}
 function hostGame(){
   err(); isHost=true; serverUp=false; ready=false; conn=null;
-  if(typeof Peer==="undefined"){ return fail("The online library didn't load. Your network or browser may be blocking it. Try Play on this device."); }
-  const code=Math.random().toString(36).slice(2,7).toUpperCase();
   startGame("online",null);               /* show the board right away */
-  peer=new Peer(PREFIX+code);
-  const t=setTimeout(()=>{ if(!serverUp) fail(BLOCKED); },10000);
-  peer.on("open",()=>{
-    clearTimeout(t); serverUp=true; note="";
-    $("shareCode").textContent=code;
-    render();
-  });
-  peer.on("connection",c=>{
-    if(conn){ c.close(); return; }
-    wire(c,newOnlineGame);
-  });
-  peer.on("error",e=>{
-    if(e.type==="unavailable-id"){ clearTimeout(t); peer.destroy(); hostGame(); }
-    else fail("Connection problem ("+e.type+"). Please try again.");
-  });
+  loadPeer().then(()=>{
+    const code=Math.random().toString(36).slice(2,7).toUpperCase();
+    peer=new Peer(PREFIX+code);
+    const t=setTimeout(()=>{ if(!serverUp) fail(BLOCKED); },10000);
+    peer.on("open",()=>{
+      clearTimeout(t); serverUp=true; note="";
+      $("shareCode").textContent=code;
+      render();
+    });
+    peer.on("connection",c=>{
+      if(conn){ c.close(); return; }
+      wire(c,newOnlineGame);
+    });
+    peer.on("error",e=>{
+      if(e.type==="unavailable-id"){ clearTimeout(t); peer.destroy(); hostGame(); }
+      else fail("Connection problem ("+e.type+"). Please try again.");
+    });
+  }).catch(()=>fail(NOLIB));
 }
 /* Host picks colors at random for every new game, including rematches. */
 function newOnlineGame(){
@@ -420,14 +435,16 @@ function joinGame(code){
   code=code.trim().toUpperCase();
   if(!code) return err("Enter a game code.");
   isHost=false; serverUp=false; ready=false;
-  if(typeof Peer==="undefined"){ return fail("The online library didn't load. Your network or browser may be blocking it."); }
   err("Connecting\u2026");
-  peer=new Peer();
-  const t=setTimeout(()=>{ if(!ready) fail(BLOCKED); },10000);
-  peer.on("open",()=>{ wire(peer.connect(PREFIX+code,{reliable:true})); });
-  peer.on("error",e=>{
-    err(e.type==="peer-unavailable"?"No game found with that code.":"Connection problem ("+e.type+"). Please try again.");
-  });
+  loadPeer().then(()=>{
+    peer=new Peer();
+    const t=setTimeout(()=>{ if(!ready) fail(BLOCKED); },10000);
+    peer.on("open",()=>{ wire(peer.connect(PREFIX+code,{reliable:true})); });
+    peer.on("error",e=>{
+      clearTimeout(t);
+      fail(e.type==="peer-unavailable"?"No game found with that code.":"Connection problem ("+e.type+"). Please try again.");
+    });
+  }).catch(()=>fail(NOLIB));
 }
 function findMove(d){ return allLegal(S).find(x=>x.from===d.from&&x.to===d.to); }
 function onData(d){
@@ -474,6 +491,12 @@ $("copy").onclick=async()=>{
   try{ await navigator.clipboard.writeText(link); $("copy").textContent="Copied"; }
   catch(e){ $("copy").textContent=link; }
 };
+
+window.addEventListener("resize",()=>{ if(S&&!$("game").hidden) render(); });
+window.addEventListener("error",e=>{
+  const t="Something went wrong: "+(e.message||"unknown error");
+  try{ err(t); note=t; if(S&&!$("game").hidden) render(); }catch(x){}
+});
 
 /* Auto-join from an invite link: ?join=ABCDE */
 const inv=new URLSearchParams(location.search).get("join");
