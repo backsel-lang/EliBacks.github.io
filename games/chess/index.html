@@ -35,14 +35,14 @@ button{font:inherit;cursor:pointer}
 .join{display:flex;gap:8px}
 .join input{flex:1;min-width:0;padding:11px 12px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:inherit;text-transform:uppercase;letter-spacing:.1em}
 .err{color:#c0392b;font-size:.9rem;min-height:1.3em;margin:10px 0 0}
-#game{--sz:min(92vw,560px)}
+#game{--sz:min(92vw,560px,max(280px,calc(100vh - 300px)))}
 #status{font-weight:500;margin:20px 0 4px;min-height:1.5em}
 #note{color:var(--muted);font-size:.92rem;min-height:1.4em;margin-bottom:10px}
 #share{border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-bottom:16px;font-size:.92rem;color:var(--muted)}
 #share b{color:var(--ink);font-size:1.3rem;letter-spacing:.15em;margin:0 6px}
 #share button{margin-top:10px}
-#board{display:grid;grid-template-columns:repeat(8,1fr);width:var(--sz);height:var(--sz);border:1px solid var(--line);border-radius:4px;overflow:hidden;position:relative}
-.sq{border:0;padding:0;position:relative;display:flex;align-items:center;justify-content:center;font-size:calc(var(--sz)/8*.78);line-height:1;color:var(--ink)}
+#board{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));grid-template-rows:repeat(8,minmax(0,1fr));width:var(--sz);height:var(--sz);flex:none;border:1px solid var(--line);border-radius:4px;overflow:hidden;position:relative}
+.sq{border:0;padding:0;margin:0;min-width:0;min-height:0;overflow:hidden;position:relative;display:flex;align-items:center;justify-content:center;font-size:calc(var(--sz)/8*.78);line-height:1;color:var(--ink)}
 .sq.l{background:var(--l)} .sq.d{background:var(--d)}
 .sq.last{background:var(--last)} .sq.sel{background:var(--sel)} .sq.chk{background:var(--chk)}
 .pc{font-family:"Segoe UI Symbol","Noto Sans Symbols 2","Apple Symbols",sans-serif;user-select:none}
@@ -224,7 +224,7 @@ const rand37=()=>crypto.getRandomValues(new Uint32Array(1))[0]%37;
 const $=id=>document.getElementById(id);
 const h=(tag,cls,text)=>{ const e=document.createElement(tag); if(cls) e.className=cls; if(text!=null) e.textContent=text; return e; };
 let S,mode,my=null,isHost=false,sel=null,moves=[],last=null,over=false,msg="",note="",busy=false,ov=null;
-let peer=null,conn=null,ready=false;
+let peer=null,conn=null,ready=false,serverUp=false;
 const nm=c=>c==="w"?"White":"Black";
 
 function startGame(m,color){
@@ -314,7 +314,7 @@ function submit(m){
 /* ================= Rendering ================= */
 function statusText(){
   if(over) return msg;
-  if(mode==="online"&&!ready) return "Waiting for your opponent to join\u2026";
+  if(mode==="online"&&!ready) return serverUp?"Waiting for your opponent to join\u2026":"Connecting to the game server\u2026";
   if(mode==="online"&&!my) return "Starting game\u2026";
   const chk=inCheck(S.b,S.turn)?" Check.":"";
   if(mode==="local") return nm(S.turn)+" to move."+chk;
@@ -342,7 +342,7 @@ function render(){
   $("note").textContent=over?"":note;
   $("resign").hidden=over||(mode==="online"&&!my);
   $("again").hidden=!over||(mode==="online"&&!ready);
-  $("share").hidden=!(mode==="online"&&isHost&&!ready&&!over);
+  $("share").hidden=!(mode==="online"&&isHost&&serverUp&&!ready&&!over);
 }
 function overlay(){
   const o=h("div","ov");
@@ -387,22 +387,27 @@ function wire(c,onopen){
   c.on("data",onData);
   c.on("close",()=>{ ready=false; if(S&&!over){ end("Your opponent disconnected."); } });
 }
+const BLOCKED="Can't reach the connection server. Your network may be blocking it. Try another network, or use Play on this device.";
+function fail(t){ err(t); note=t; if(S&&!$("game").hidden) render(); }
 function hostGame(){
-  err(); isHost=true;
+  err(); isHost=true; serverUp=false; ready=false; conn=null;
+  if(typeof Peer==="undefined"){ return fail("The online library didn't load. Your network or browser may be blocking it. Try Play on this device."); }
   const code=Math.random().toString(36).slice(2,7).toUpperCase();
+  startGame("online",null);               /* show the board right away */
   peer=new Peer(PREFIX+code);
+  const t=setTimeout(()=>{ if(!serverUp) fail(BLOCKED); },10000);
   peer.on("open",()=>{
+    clearTimeout(t); serverUp=true; note="";
     $("shareCode").textContent=code;
-    ready=false; conn=null;
-    startGame("online",null);
+    render();
   });
   peer.on("connection",c=>{
     if(conn){ c.close(); return; }
     wire(c,newOnlineGame);
   });
   peer.on("error",e=>{
-    if(e.type==="unavailable-id"){ peer.destroy(); hostGame(); }
-    else err("Connection problem ("+e.type+"). Please try again.");
+    if(e.type==="unavailable-id"){ clearTimeout(t); peer.destroy(); hostGame(); }
+    else fail("Connection problem ("+e.type+"). Please try again.");
   });
 }
 /* Host picks colors at random for every new game, including rematches. */
@@ -414,8 +419,11 @@ function newOnlineGame(){
 function joinGame(code){
   code=code.trim().toUpperCase();
   if(!code) return err("Enter a game code.");
-  err("Connecting\u2026"); isHost=false;
+  isHost=false; serverUp=false; ready=false;
+  if(typeof Peer==="undefined"){ return fail("The online library didn't load. Your network or browser may be blocking it."); }
+  err("Connecting\u2026");
   peer=new Peer();
+  const t=setTimeout(()=>{ if(!ready) fail(BLOCKED); },10000);
   peer.on("open",()=>{ wire(peer.connect(PREFIX+code,{reliable:true})); });
   peer.on("error",e=>{
     err(e.type==="peer-unavailable"?"No game found with that code.":"Connection problem ("+e.type+"). Please try again.");
@@ -457,7 +465,7 @@ $("again").onclick=()=>{
 };
 $("leave").onclick=()=>{
   if(peer) peer.destroy();
-  peer=null; conn=null; ready=false; over=false; busy=false; ov=null; isHost=false; S=null;
+  peer=null; conn=null; ready=false; serverUp=false; over=false; busy=false; ov=null; isHost=false; S=null;
   $("game").hidden=true; $("lobby").hidden=false; err();
   history.replaceState(null,"",location.pathname);
 };
