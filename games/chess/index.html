@@ -40,8 +40,8 @@ button{font:inherit;cursor:pointer}
 #share{border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-bottom:16px;font-size:.92rem;color:var(--muted)}
 #share b{color:var(--ink);font-size:1.3rem;letter-spacing:.15em;margin:0 6px}
 #share button{margin-top:10px}
-#board{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));grid-template-rows:repeat(8,minmax(0,1fr));width:100%;max-width:560px;max-width:min(100%,560px,max(280px,calc(100vh - 260px)));aspect-ratio:1/1;font-size:clamp(20px,8vw,54px);border:1px solid var(--line);border-radius:4px;overflow:hidden;position:relative}
-.sq{border:0;padding:0;margin:0;min-width:0;min-height:0;overflow:hidden;position:relative;display:flex;align-items:center;justify-content:center;font-size:inherit;line-height:1;color:var(--ink)}
+#board{position:relative;width:320px;height:320px;border:1px solid var(--line);border-radius:4px;overflow:hidden;background:var(--d)}
+.sq{position:absolute;width:12.5%;height:12.5%;border:0;padding:0;margin:0;overflow:hidden;display:flex;align-items:center;justify-content:center;font-size:inherit;line-height:1;color:var(--ink)}
 .sq.l{background:var(--l)} .sq.d{background:var(--d)}
 .sq.last{background:var(--last)} .sq.sel{background:var(--sel)} .sq.chk{background:var(--chk)}
 .pc{font-family:"Segoe UI Symbol","Noto Sans Symbols 2","Apple Symbols",sans-serif;user-select:none}
@@ -50,7 +50,7 @@ button{font:inherit;cursor:pointer}
 .hint::after{content:"";position:absolute;width:26%;height:26%;border-radius:50%;background:rgba(0,0,0,.25)}
 .hint.cap::after{width:88%;height:88%;background:none;border:4px solid rgba(0,0,0,.25)}
 .actions{display:flex;gap:10px;margin-top:20px;flex-wrap:wrap}
-.ov{position:absolute;inset:0;background:rgba(10,10,10,.82);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:20px;text-align:center}
+.ov{position:absolute;inset:0;z-index:5;background:rgba(10,10,10,.82);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:20px;text-align:center}
 .ov h2{margin:0;font-size:1.3rem;font-weight:600}
 .ov p{margin:0;font-size:.92rem;color:#d0d0d0;max-width:34ch}
 .ov .warn{color:#ffb4a8;font-weight:500}
@@ -78,7 +78,7 @@ button{font:inherit;cursor:pointer}
     <ul class="rules">
       <li>Colors are assigned at random when a game starts.</li>
       <li>Every capture is a roulette spin. Pick red or black.</li>
-      <li>If the wheel matches, you take the piece. If not, or if it lands on green 0, your capturing piece vanishes.</li>
+      <li>If the wheel matches, you take the piece. If not, your capturing piece vanishes. It's a fair 50/50.</li>
       <li>If a vanished piece leaves your own king in check, you lose.</li>
     </ul>
     <div class="menu">
@@ -216,7 +216,18 @@ const cleanPc=x=>"QRBN".includes(x)&&x?x:"Q";
 /* ================= Roulette ================= */
 const REDS=new Set([1,3,5,7,9,12,14,16,18,19,21,23,25,27,30,32,34,36]);
 const rcol=n=>n===0?"green":REDS.has(n)?"red":"black";
-const rand37=()=>crypto.getRandomValues(new Uint32Array(1))[0]%37;
+const RED_LIST=[...REDS], BLACKS=[];
+for(let n=1;n<=36;n++) if(!REDS.has(n)) BLACKS.push(n);
+/* Unbiased random integer in [0,n) */
+function rndInt(n){
+  const lim=Math.floor(256/n)*n; let x;
+  do{ x=crypto.getRandomValues(new Uint8Array(1))[0]; }while(x>=lim);
+  return x%n;
+}
+/* The real result: exactly 50% red, 50% black. No green. */
+const spinNum=()=>{ const list=rndInt(2)?RED_LIST:BLACKS; return list[rndInt(list.length)]; };
+/* Only used for the spinning animation: any number 1-36, never 0. */
+const anyNum=()=>rndInt(36)+1;
 
 /* ================= App state ================= */
 const $=id=>document.getElementById(id);
@@ -253,7 +264,7 @@ function play(m){
 
 /* Roulette resolution: the host (or local game) spins, then everyone animates the same result. */
 function attempt(m,pc,bet){
-  const d={from:m.from,to:m.to,pc:cleanPc(pc),bet,num:rand37()};
+  const d={from:m.from,to:m.to,pc:cleanPc(pc),bet,num:spinNum()};
   if(mode==="online"&&conn) conn.send({t:"spin",...d});
   resolveSpin(d);
 }
@@ -266,7 +277,7 @@ function resolveSpin(d){
   let n=0; const total=22;
   (function tick(){
     const fin=n>=total;
-    paint(fin?d.num:rand37(),fin,d);
+    paint(fin?d.num:anyNum(),fin,d);
     if(fin){
       setTimeout(()=>{ if(over) return; commit(m,win,win?"Capture succeeded.":"Capture failed. The piece vanished."); },1800);
       return;
@@ -279,7 +290,7 @@ function paint(v,fin,d){
   w.textContent=v; w.className="wheel "+rcol(v);
   if(fin){
     const c=rcol(v),win=c===d.bet;
-    $("spinRes").textContent=(v===0?"Green 0. ":c[0].toUpperCase()+c.slice(1)+" "+v+". ")+(win?"Capture succeeds.":"Capture fails. The piece vanishes.");
+    $("spinRes").textContent=(c[0].toUpperCase()+c.slice(1)+" "+v+". ")+(win?"Capture succeeds.":"Capture fails. The piece vanishes.");
   }
 }
 function chooseBet(m,bet){
@@ -318,30 +329,41 @@ function statusText(){
   if(mode==="local") return nm(S.turn)+" to move."+chk;
   return "You are "+(my==="w"?"white. ":"black. ")+(S.turn===my?"Your move.":"Opponent's move.")+chk;
 }
+function fit(){
+  const el=$("board"),avail=$("game").clientWidth||320;
+  const size=Math.floor(Math.max(240,Math.min(avail,560,(window.innerHeight||800)-260)));
+  el.style.width=size+"px"; el.style.height=size+"px";
+  el.style.fontSize=Math.round(size/8*.78)+"px";
+}
 function render(){
-  const el=$("board"); el.innerHTML="";
-  const flip=mode==="online"&&my==="b";
-  const ck=inCheck(S.b,S.turn)?kingSq(S.b,S.turn):-1;
-  const targets=new Set(moves.map(m=>m.to));
-  for(let n=0;n<64;n++){
-    const i=flip?63-n:n,r=i>>3,c=i&7,p=S.b[i];
-    const b=h("button","sq "+((r+c)%2?"d":"l"));
-    if(last&&last.includes(i)) b.classList.add("last");
-    if(i===sel) b.classList.add("sel");
-    if(i===ck) b.classList.add("chk");
-    if(targets.has(i)) b.classList.add("hint",...(p?["cap"]:[]));
-    b.setAttribute("aria-label",sqName(i)+(p?" "+(p[0]==="w"?"white ":"black ")+p[1]:""));
-    if(p) b.append(h("span","pc "+p[0],GLY[p[1]]));
-    b.onclick=()=>click(i);
-    el.append(b);
+  try{
+    const el=$("board"),frag=document.createDocumentFragment();
+    const flip=mode==="online"&&my==="b";
+    const ck=inCheck(S.b,S.turn)?kingSq(S.b,S.turn):-1;
+    const targets=new Set(moves.map(m=>m.to));
+    for(let n=0;n<64;n++){
+      const i=flip?63-n:n,r=i>>3,c=i&7,p=S.b[i];
+      const b=h("button","sq "+((r+c)%2?"d":"l"));
+      b.style.left=((n&7)*12.5)+"%"; b.style.top=((n>>3)*12.5)+"%";
+      if(last&&last.includes(i)) b.classList.add("last");
+      if(i===sel) b.classList.add("sel");
+      if(i===ck) b.classList.add("chk");
+      if(targets.has(i)) b.classList.add("hint",...(p?["cap"]:[]));
+      b.setAttribute("aria-label",sqName(i)+(p?" "+(p[0]==="w"?"white ":"black ")+p[1]:""));
+      if(p) b.append(h("span","pc "+p[0],GLY[p[1]]));
+      b.onclick=()=>click(i);
+      frag.appendChild(b);
+    }
+    if(ov&&!over) frag.appendChild(overlay());
+    el.innerHTML=""; el.appendChild(frag); fit();
+    $("status").textContent=statusText();
+    $("note").textContent=over?"":note;
+    $("resign").hidden=over||(mode==="online"&&!my);
+    $("again").hidden=!over||(mode==="online"&&!ready);
+    $("share").hidden=!(mode==="online"&&isHost&&serverUp&&!ready&&!over);
+  }catch(e){
+    $("note").textContent="Display problem: "+e.message;
   }
-  el.style.fontSize=Math.max(16,(el.clientWidth||320)/8*.78)+"px";
-  if(ov&&!over) el.append(overlay());
-  $("status").textContent=statusText();
-  $("note").textContent=over?"":note;
-  $("resign").hidden=over||(mode==="online"&&!my);
-  $("again").hidden=!over||(mode==="online"&&!ready);
-  $("share").hidden=!(mode==="online"&&isHost&&serverUp&&!ready&&!over);
 }
 function overlay(){
   const o=h("div","ov");
@@ -359,7 +381,7 @@ function overlay(){
   } else if(ov.type==="bet"){
     const m=ov.m,p=S.b[m.from][1];
     o.append(h("h2",null,"Capture roulette"));
-    o.append(h("p",null,"Pick a color. If the wheel matches, you take the piece. If not, or on green 0, your piece vanishes."));
+    o.append(h("p",null,"Pick a color. If the wheel matches, you take the piece. If not, your piece vanishes. It's a fair 50/50."));
     if(p==="K") o.append(h("p","warn","Your king is capturing. If you lose, you lose the game."));
     else if(inCheck(vanish(S,m).b,S.turn)) o.append(h("p","warn","If you lose, your king is left in check and you lose the game."));
     const row=h("div","row2");
@@ -492,9 +514,10 @@ $("copy").onclick=async()=>{
   catch(e){ $("copy").textContent=link; }
 };
 
-window.addEventListener("resize",()=>{ if(S&&!$("game").hidden) render(); });
+window.addEventListener("resize",()=>{ if(S&&!$("game").hidden) fit(); });
 window.addEventListener("error",e=>{
-  const t="Something went wrong: "+(e.message||"unknown error");
+  if(!e.message||/ResizeObserver|Script error/i.test(e.message)) return;
+  const t="Something went wrong: "+e.message;
   try{ err(t); note=t; if(S&&!$("game").hidden) render(); }catch(x){}
 });
 
